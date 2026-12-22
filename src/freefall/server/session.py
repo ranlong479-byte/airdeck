@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -12,10 +13,12 @@ from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image
 
 from .. import draw, instant
+from ..acp_antigravity import AntigravityACPClient, find_agy, is_antigravity_spec, parse_antigravity_model
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -317,6 +320,10 @@ class Session:
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
+        self.acp: AntigravityACPClient | None = None
+        self.acp_active = False
+        self._acp_act_job: asyncio.Task | None = None
+        self._act_lock = asyncio.Lock()
         # Live start attempts so far: a late stop of an older Live reports its
         # end only when no newer attempt came since (live_stop, public #1374).
         self.live_starts = 0
@@ -1121,10 +1128,24 @@ class Session:
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
-        self.require_key(provider or self.cfg.provider)
+        spec = provider or self.cfg.provider
+        if routine is None and is_antigravity_spec(spec):
+            previous = self.mode
+            self.mode = mode or self.mode
+            t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
+            if self.telemetry:
+                self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
+            if user:
+                self.user_tasks.add(t.id)
+            self.stopped.discard(t.id)
+            self.asked.discard(t.id)
+            self.current = t.id
+            self.job = asyncio.create_task(self.run_acp(t, t.title, spec))
+            return self.describe(t)
+        self.require_key(spec)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
-        if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
+        if scripted(spec) and not self.scripted_ok(mode or self.mode):
             raise DryRunOnly()
         previous = self.mode
         self.mode = mode or self.mode
@@ -1145,6 +1166,54 @@ class Session:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
+
+    def _acp_client(self, spec: str) -> AntigravityACPClient:
+        model = parse_antigravity_model(spec)
+        if self.acp is None or self.acp.closed:
+            data_dir = Path(getattr(self.cfg, "data_dir", "") or Path.home() / ".freefall").expanduser()
+            self.acp = AntigravityACPClient(
+                agy_bin=find_agy(self.cfg),
+                model=model,
+                workdir=str(data_dir / "antigravity-workdir"),
+                port=int(os.getenv("FREEFALL_PORT", "8765")),
+            )
+        return self.acp
+
+    async def run_acp(self, t, text: str, spec: str):
+        """Thin interactive ACP turn: send only raw user text to `agy acp` (with `freefall mcp`)."""
+        model = parse_antigravity_model(spec)
+        self.acp_active = True
+        try:
+            await self.publish_tasks()
+            await self.label("Thinking")
+            client = self._acp_client(spec)
+
+            async def on_tool(title: str, status: str) -> None:
+                await self.label(f"{title[:32]}" if status != "completed" else "Thinking")
+
+            async with asyncio.timeout(max(float(self.cfg.max_seconds), 180.0)):
+                result = await client.prompt(text, model=model, on_tool=on_tool)
+            reply = result.text or "Done."
+            self.tasks.note(reply[:400], t.id)
+            self.remember(t, reply[:400])
+            await self.emit("say", text=reply[:1200])
+        except TimeoutError:
+            message = "Antigravity ACP turn exceeded its time limit"
+            self.stopped.add(t.id)
+            self.tasks.note(message, t.id)
+            log(f"task {t.id} timeout: {message}")
+            await self.emit("error", code="timeout", message=message)
+        except asyncio.CancelledError:
+            await self._cancelled_job(t)
+            raise
+        except Exception as exc:
+            await self.task_crashed(t, exc)
+        finally:
+            self.acp_active = False
+        self.tasks.done(t.id)
+        self.current = None
+        await self.publish_tasks(t.id, None)
+        await self.label("Listening")
 
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds
@@ -1670,8 +1739,10 @@ class Session:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
+            if self.acp is not None and self.acp_active:
+                await self.acp.cancel()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
+            for job in (self.transcription, self._acp_act_job, self.job):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)
@@ -1705,6 +1776,8 @@ class Session:
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
+            if self.acp is not None:
+                cleanup.push_async_callback(self.acp.close)
             if self.warming and not self.warming.done():
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):
@@ -1780,13 +1853,28 @@ class Session:
                             raise
                 return await self.start(**args, user=False)  # an MCP client, not the user
             case "act":
-                self.idle()
                 self.validate_mode(self.mode)
+                use_nomodel = is_antigravity_spec(self.cfg.provider)
 
                 async def act():
                     await self.fresh()
-                    return await self.brain().raw(args["lines"])
+                    return await self.brain(model=NoModel() if use_nomodel else None).raw(args["lines"])
 
+                if self.acp_active:
+                    async with self._act_lock:
+                        if self.stopping:
+                            raise ValueError("interrupted")
+                        self._acp_act_job = asyncio.create_task(act())
+                        try:
+                            return await self._acp_act_job
+                        except asyncio.CancelledError:
+                            if asyncio.current_task().cancelling():
+                                raise
+                            raise ValueError("interrupted") from None
+                        finally:
+                            self._acp_act_job = None
+
+                self.idle()
                 self.job = asyncio.create_task(act())
                 try:
                     return await self.job

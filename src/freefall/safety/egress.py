@@ -125,7 +125,11 @@ def _same(spec: str, allowed: str) -> bool:
         return True
     vendor, rest = split_spec(spec)
     a_vendor, a_rest = split_spec(allowed)
-    if not a_vendor or vendor != a_vendor:
+    if not a_vendor:
+        return False
+    if vendor in ("antigravity", "agy") and a_vendor in ("antigravity", "agy"):
+        return True
+    if vendor != a_vendor:
         return False
     return not a_rest or rest == a_rest
 

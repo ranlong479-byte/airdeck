@@ -99,7 +99,7 @@ CLIS = (
         "agy",
         ("login", "--status"),
         "Antigravity",
-        "a Gemini API key (no Antigravity route yet)",
+        "provider antigravity:<model> (no API key; uses agy acp + freefall mcp)",
         _classify_exit,
     ),
 )
@@ -114,6 +114,10 @@ def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = N
     env = os.environ if env is None else env
     if cli.id == "codex":
         return chatgpt.find_codex(None, env=env, home=home)
+    if cli.id == "antigravity":
+        from .acp_antigravity import find_agy
+
+        return find_agy(None, env=env, home=home)
     seen: set[str] = set()
     for folder in [*chatgpt._candidate_dirs(home or Path.home()), *chatgpt._path_dirs(env)]:
         if folder in seen or not chatgpt._safe_owner(Path(folder)):

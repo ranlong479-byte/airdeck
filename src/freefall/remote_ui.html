@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Freefall Remote</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --surface: rgba(22, 27, 38, 0.88);
+      --surface-2: rgba(31, 38, 54, 0.92);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #6366f1;
+      --danger: #ef4444;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex; flex-direction: column; height: 100dvh;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .topbar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 12px; background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .dot.err { background: var(--danger); }
+    .status-text { font-size: 13px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    select, button {
+      font: inherit; color: var(--text); border: 1px solid var(--border);
+      background: var(--surface-2); border-radius: 10px; padding: 6px 10px;
+      cursor: pointer;
+    }
+    select { font-size: 12px; max-width: 128px; }
+    .btn-stop {
+      background: rgba(239, 68, 68, 0.22); border-color: rgba(239, 68, 68, 0.55);
+      color: #fecaca; font-weight: 700; font-size: 12px; padding: 6px 12px;
+    }
+    .btn-stop:active { background: var(--danger); color: #fff; }
+    .screen-wrap {
+      position: relative; flex: 1; min-height: 160px;
+      background: #05070b; overflow: auto;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #screenImg {
+      max-width: 100%; max-height: 100%; object-fit: contain;
+      display: block; user-select: none; -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    #screenImg.zoomed { max-width: none; max-height: none; width: 180%; }
+    .screen-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
+    .screen-overlay {
+      position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 5;
+    }
+    .pill {
+      font-size: 11px; padding: 5px 9px; border-radius: 999px;
+      background: rgba(11, 14, 20, 0.78); border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+    }
+    .pill.active { background: rgba(56, 189, 248, 0.26); border-color: var(--accent); color: #e0f2fe; }
+    .click-ripple {
+      position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+      border-radius: 50%; border: 2px solid var(--accent); pointer-events: none;
+      animation: ripple 0.55s ease-out forwards;
+    }
+    @keyframes ripple {
+      from { transform: scale(0.4); opacity: 1; }
+      to { transform: scale(1.9); opacity: 0; }
+    }
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      padding: 6px 10px; background: var(--surface); border-top: 1px solid var(--border);
+    }
+    .tab-btn { font-size: 12px; font-weight: 600; padding: 7px 6px; border-radius: 10px; }
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(56,189,248,0.25), rgba(99,102,241,0.28));
+      border-color: rgba(56,189,248,0.5);
+    }
+    .panel {
+      background: var(--surface); padding: 10px 12px 12px;
+      border-top: 1px solid var(--border);
+    }
+    .hidden { display: none !important; }
+    .feed {
+      max-height: 110px; overflow-y: auto; margin-bottom: 8px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .msg {
+      font-size: 12px; line-height: 1.45; padding: 7px 10px;
+      border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+      word-break: break-word;
+    }
+    .msg .meta { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+    .draft-row { display: flex; gap: 8px; align-items: flex-end; }
+    textarea {
+      flex: 1; min-height: 44px; max-height: 110px; resize: none;
+      border-radius: 12px; border: 1px solid var(--border);
+      background: #0f1420; color: var(--text); padding: 10px 12px;
+      font: inherit; font-size: 14px; line-height: 1.35;
+    }
+    .voice-bar { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+    .btn-voice {
+      flex: 1; padding: 11px; font-weight: 600; font-size: 14px;
+      background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45);
+    }
+    .btn-voice.recording { background: rgba(239, 68, 68, 0.35); border-color: var(--danger); }
+    .btn-send {
+      padding: 11px 18px; font-weight: 700; font-size: 14px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border: none; color: #fff;
+    }
+    .trackpad {
+      height: 165px; border-radius: var(--radius);
+      border: 1px dashed rgba(148, 163, 184, 0.4);
+      background: radial-gradient(circle at center, rgba(56,189,248,0.08), rgba(15,20,32,0.9));
+      display: flex; align-items: center; justify-content: center;
+      color: var(--muted); font-size: 13px; text-align: center;
+      touch-action: none; user-select: none; margin-bottom: 8px;
+    }
+    .tp-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .kb-grid {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px;
+    }
+    .kb-key { font-size: 12px; font-weight: 600; padding: 9px 4px; text-align: center; }
+    .toast {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.95); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 999px; font-size: 12px; z-index: 40;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <span id="connDot" class="dot"></span>
+    <span id="statusLabel" class="status-text">连接 Mac 中…</span>
+    <select id="modeSelect" title="操作模式">
+      <option value="background">Background</option>
+      <option value="dry-run">Dry-run</option>
+      <option value="drive">Drive</option>
+      <option value="guide">Guide</option>
+    </select>
+    <select id="modelSelect" title="Antigravity 模型">
+      <option value="">跟随 Mac 设置</option>
+      <option value="antigravity:gemini-4-hydrogen-medium">Hydrogen</option>
+      <option value="antigravity:gemini-helium-medium">Helium</option>
+      <option value="antigravity:gemini-4-neon-medium">Neon</option>
+      <option value="antigravity:gemini-4-carbon-medium">Carbon</option>
+      <option value="antigravity:default">AGY 默认</option>
+    </select>
+    <button id="stopBtn" class="btn-stop">停止</button>
+  </header>
+
+  <main id="screenWrap" class="screen-wrap">
+    <div id="screenEmpty" class="screen-empty">等待 Mac 画面帧…<br/>请确认 Mac 上已打开 Freefall.app 并授予录屏权限</div>
+    <img id="screenImg" class="hidden" alt="Mac Screen" />
+    <div class="screen-overlay">
+      <button id="tapClickBtn" class="pill active">点屏点击: 开</button>
+      <button id="zoomBtn" class="pill">放大</button>
+      <button id="refreshBtn" class="pill">刷新</button>
+    </div>
+  </main>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="ai">AI 语音草稿</button>
+    <button class="tab-btn" data-tab="trackpad">虚拟触摸板</button>
+    <button class="tab-btn" data-tab="keyboard">键盘与快捷键</button>
+  </nav>
+
+  <!-- Sharkode-style Voice Draft + AI Panel -->
+  <section id="panel-ai" class="panel">
+    <div id="taskFeed" class="feed"></div>
+    <div class="draft-row">
+      <textarea id="draftBox" rows="2" placeholder="按住下方说话先生成可编辑草稿，或直接打字指挥 Mac…"></textarea>
+    </div>
+    <div class="voice-bar">
+      <select id="langSelect" style="max-width:74px;">
+        <option value="zh-CN">中文</option>
+        <option value="en-US">EN</option>
+      </select>
+      <button id="voiceBtn" class="btn-voice">按住说话（生成草稿）</button>
+      <button id="sendBtn" class="btn-send">发送</button>
+    </div>
+  </section>
+
+  <!-- Sharkode-style Virtual Trackpad Panel -->
+  <section id="panel-trackpad" class="panel hidden">
+    <div id="trackpad" class="trackpad">单指拖动移动 / 轻点左键 / 双指上下滑动滚轮</div>
+    <div class="tp-actions">
+      <button class="kb-key" data-act='scroll up 4'>上滚</button>
+      <button class="kb-key" data-act='scroll down 4'>下滚</button>
+      <button class="kb-key" data-act='press return'>回车</button>
+      <button class="kb-key" data-act='press escape'>Esc</button>
+    </div>
+  </section>
+
+  <!-- Sharkode-style Virtual Keyboard & Mac Shortcuts Panel -->
+  <section id="panel-keyboard" class="panel hidden">
+    <div class="draft-row">
+      <textarea id="typeBox" rows="1" placeholder="输入要直接键入 Mac 焦点窗口的文字…"></textarea>
+      <button id="typeSendBtn" class="btn-send" style="padding:10px 14px;">键入</button>
+    </div>
+    <div class="kb-grid">
+      <button class="kb-key" data-act="press return">Return</button>
+      <button class="kb-key" data-act="press tab">Tab</button>
+      <button class="kb-key" data-act="press backspace">⌫</button>
+      <button class="kb-key" data-act="press escape">Esc</button>
+      <button class="kb-key" data-act="press space">Space</button>
+      <button class="kb-key" data-act="press cmd+c">⌘C</button>
+      <button class="kb-key" data-act="press cmd+v">⌘V</button>
+      <button class="kb-key" data-act="press cmd+z">⌘Z</button>
+      <button class="kb-key" data-act="press cmd+t">⌘T</button>
+      <button class="kb-key" data-act="press cmd+w">⌘W</button>
+      <button class="kb-key" data-act="press up">↑</button>
+      <button class="kb-key" data-act="press down">↓</button>
+      <button class="kb-key" data-act="press left">←</button>
+      <button class="kb-key" data-act="press right">→</button>
+      <button class="kb-key" data-act="press cmd+a">⌘A</button>
+    </div>
+  </section>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const connDot = $("connDot");
+  const statusLabel = $("statusLabel");
+  const modeSelect = $("modeSelect");
+  const modelSelect = $("modelSelect");
+  const screenImg = $("screenImg");
+  const screenEmpty = $("screenEmpty");
+  const screenWrap = $("screenWrap");
+  const tapClickBtn = $("tapClickBtn");
+  const zoomBtn = $("zoomBtn");
+  const taskFeed = $("taskFeed");
+  const draftBox = $("draftBox");
+  const voiceBtn = $("voiceBtn");
+  const langSelect = $("langSelect");
+  const toastEl = $("toast");
+
+  let tapClickEnabled = true;
+  let lastPointer = { x: 640, y: 400 };
+  let frameSize = { w: 1280, h: 800 };
+  let toastTimer = null;
+
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+  }
+
+  async function api(path, body) {
+    const opts = body !== undefined
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { method: "GET" };
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  function renderTasks(tasks) {
+    if (!Array.isArray(tasks) || tasks.length === 0) {
+      taskFeed.innerHTML = "";
+      return;
+    }
+    const recent = tasks.slice(-4).reverse();
+    taskFeed.innerHTML = recent.map((t) => {
+      const notes = Array.isArray(t.notes) && t.notes.length ? t.notes[t.notes.length - 1] : (t.outcome || t.state || "");
+      return `<div class="msg"><div class="meta">#${t.id} · ${escapeHtml(t.state || "")}</div><div><strong>${escapeHtml(t.title || "")}</strong></div><div style="color:#cbd5e1;margin-top:2px;">${escapeHtml(String(notes))}</div></div>`;
+    }).join("");
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function applyObservation(obs) {
+    if (obs.label) statusLabel.textContent = obs.label;
+    if (obs.mode && [...modeSelect.options].some((o) => o.value === obs.mode)) {
+      modeSelect.value = obs.mode;
+    }
+    if (obs.jpeg) {
+      screenImg.src = "data:image/jpeg;base64," + obs.jpeg;
+      screenImg.classList.remove("hidden");
+      screenEmpty.classList.add("hidden");
+    }
+    if (obs.tasks) renderTasks(obs.tasks);
+  }
+
+  screenImg.addEventListener("load", () => {
+    if (screenImg.naturalWidth > 0) {
+      frameSize = { w: screenImg.naturalWidth, h: screenImg.naturalHeight };
+    }
+  });
+
+  // WebSocket live stream
+  function connectWS() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    ws.onopen = () => {
+      connDot.className = "dot ok";
+      statusLabel.textContent = "已连接 Mac";
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "observe") applyObservation(msg.data);
+        else if (msg.type === "error") toast(msg.message || "错误");
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      connDot.className = "dot err";
+      statusLabel.textContent = "连接断开，重连中…";
+      setTimeout(connectWS, 1500);
+    };
+  }
+  connectWS();
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.dataset.tab;
+      ["ai", "trackpad", "keyboard"].forEach((name) => {
+        $("panel-" + name).classList.toggle("hidden", name !== target);
+      });
+    });
+  });
+
+  // Topbar actions
+  modeSelect.addEventListener("change", async () => {
+    try {
+      await api("/api/mode", { mode: modeSelect.value });
+      toast(`已切换到 ${modeSelect.value}`);
+    } catch (e) { toast(e.message); }
+  });
+
+  $("stopBtn").addEventListener("click", async () => {
+    try {
+      await api("/api/stop", {});
+      toast("已发送紧急停止 (Esc×2)");
+    } catch (e) { toast(e.message); }
+  });
+
+  $("refreshBtn").addEventListener("click", async () => {
+    try {
+      applyObservation(await api("/api/observe"));
+    } catch (e) { toast(e.message); }
+  });
+
+  tapClickBtn.addEventListener("click", () => {
+    tapClickEnabled = !tapClickEnabled;
+    tapClickBtn.classList.toggle("active", tapClickEnabled);
+    tapClickBtn.textContent = `点屏点击: ${tapClickEnabled ? "开" : "关"}`;
+  });
+
+  zoomBtn.addEventListener("click", () => {
+    const on = screenImg.classList.toggle("zoomed");
+    zoomBtn.classList.toggle("active", on);
+    zoomBtn.textContent = on ? "还原" : "放大";
+  });
+
+  // Tap screen to click at mapped JPEG pixel coordinates
+  screenImg.addEventListener("click", async (ev) => {
+    if (!tapClickEnabled || !screenImg.naturalWidth) return;
+    const rect = screenImg.getBoundingClientRect();
+    const x = Math.round(((ev.clientX - rect.left) / rect.width) * screenImg.naturalWidth);
+    const y = Math.round(((ev.clientY - rect.top) / rect.height) * screenImg.naturalHeight);
+    lastPointer = { x, y };
+    const dot = document.createElement("div");
+    dot.className = "click-ripple";
+    dot.style.left = `${ev.clientX - screenWrap.getBoundingClientRect().left + screenWrap.scrollLeft}px`;
+    dot.style.top = `${ev.clientY - screenWrap.getBoundingClientRect().top + screenWrap.scrollTop}px`;
+    screenWrap.appendChild(dot);
+    setTimeout(() => dot.remove(), 600);
+    try {
+      await api("/api/act", { lines: [`click ${x} ${y}`] });
+      toast(`点击 (${x}, ${y})`);
+    } catch (e) { toast(e.message); }
+  });
+
+  // Send AI task (Antigravity ACP with chosen model)
+  $("sendBtn").addEventListener("click", async () => {
+    const text = draftBox.value.trim();
+    if (!text) return;
+    try {
+      await api("/api/task", { text, provider: modelSelect.value, mode: modeSelect.value });
+      draftBox.value = "";
+      toast("已发送给 Antigravity");
+    } catch (e) { toast(e.message); }
+  });
+
+  // Sharkode-style Hold-to-Speak -> Editable Draft (never auto-sends before review)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  function startVoice(ev) {
+    ev.preventDefault();
+    if (!SpeechRec) {
+      toast("当前浏览器不支持网页语音识别，请直接用手机键盘听写");
+      draftBox.focus();
+      return;
+    }
+    rec = new SpeechRec();
+    rec.lang = langSelect.value;
+    rec.continuous = true;
+    rec.interimResults = true;
+    const base = draftBox.value ? draftBox.value + " " : "";
+    voiceBtn.classList.add("recording");
+    voiceBtn.textContent = "正在听写… 松手确认草稿";
+    rec.onresult = (e) => {
+      let spoken = "";
+      for (let i = 0; i < e.results.length; i++) spoken += e.results[i][0].transcript;
+      draftBox.value = (base + spoken).trim();
+    };
+    rec.onerror = (e) => toast(`语音识别: ${e.error}`);
+    rec.start();
+  }
+  function stopVoice(ev) {
+    ev.preventDefault();
+    voiceBtn.classList.remove("recording");
+    voiceBtn.textContent = "按住说话（生成草稿）";
+    if (rec) { try { rec.stop(); } catch (_) {} rec = null; }
+  }
+  voiceBtn.addEventListener("touchstart", startVoice, { passive: false });
+  voiceBtn.addEventListener("touchend", stopVoice, { passive: false });
+  voiceBtn.addEventListener("mousedown", startVoice);
+  voiceBtn.addEventListener("mouseup", stopVoice);
+
+  // Virtual Trackpad (drag -> move, tap -> click, two-finger -> scroll)
+  const trackpad = $("trackpad");
+  let tpStart = null, tpMoved = false, tpTwoY = null;
+  trackpad.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2) {
+      tpTwoY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      tpMoved = true;
+      return;
+    }
+    tpStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    tpMoved = false;
+  }, { passive: false });
+
+  trackpad.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2 && tpTwoY !== null) {
+      const y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const dy = y - tpTwoY;
+      if (Math.abs(dy) > 28) {
+        const dir = dy > 0 ? "down" : "up";
+        api("/api/act", { lines: [`scroll ${dir} 3`] }).catch(() => {});
+        tpTwoY = y;
+      }
+      return;
+    }
+    if (!tpStart) return;
+    const dx = e.touches[0].clientX - tpStart.x;
+    const dy = e.touches[0].clientY - tpStart.y;
+    if (Math.hypot(dx, dy) > 8) {
+      tpMoved = true;
+      lastPointer.x = Math.max(0, Math.min(frameSize.w - 1, Math.round(lastPointer.x + dx * 2.2)));
+      lastPointer.y = Math.max(0, Math.min(frameSize.h - 1, Math.round(lastPointer.y + dy * 2.2)));
+      tpStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+  }, { passive: false });
+
+  trackpad.addEventListener("touchend", async (e) => {
+    e.preventDefault();
+    if (tpTwoY !== null && e.touches.length < 2) { tpTwoY = null; return; }
+    if (!tpMoved) {
+      try {
+        await api("/api/act", { lines: [`click ${lastPointer.x} ${lastPointer.y}`] });
+        toast(`点击 (${lastPointer.x}, ${lastPointer.y})`);
+      } catch (err) { toast(err.message); }
+    } else {
+      try {
+        await api("/api/act", { lines: [`move ${lastPointer.x} ${lastPointer.y}`] });
+      } catch (_) {}
+    }
+    tpStart = null;
+  }, { passive: false });
+
+  // Virtual Keyboard & Shortcut Keys
+  $("typeSendBtn").addEventListener("click", async () => {
+    const val = $("typeBox").value;
+    if (!val) return;
+    const escaped = val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    try {
+      await api("/api/act", { lines: [`type "${escaped}"`] });
+      $("typeBox").value = "";
+      toast("已输入文字");
+    } catch (e) { toast(e.message); }
+  });
+
+  document.querySelectorAll("[data-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/act", { lines: [btn.dataset.act] });
+        toast(`已执行: ${btn.dataset.act}`);
+      } catch (e) { toast(e.message); }
+    });
+  });
+})();
+</script>
+</body>
+</html>
