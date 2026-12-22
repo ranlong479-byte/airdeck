@@ -62,10 +62,21 @@ def test_remote_requires_auth_and_pairs_with_cookie():
     assert client.get("/icon-192.png").status_code == 200
     assert client.get("/icon-512.png").status_code == 200
 
-    # Loopback Mac setup console works and exposes Tailscale status.
+    # Loopback Mac setup console works and exposes Tailscale status + scannable QR SVG.
     setup = client.get("/setup")
     assert setup.status_code == 200
     assert "AirDeck 手机配对控制台" in setup.text
+    qr_resp = client.get("/api/pair-qr.svg")
+    assert qr_resp.status_code == 200
+    assert qr_resp.headers["content-type"].startswith("image/svg+xml")
+    assert "<svg" in qr_resp.text and "<path" in qr_resp.text
+
+    from freefall.qr import encode_matrix
+
+    mat = encode_matrix("https://airdeck-mac.tail12345.ts.net/pair?token=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcd")
+    assert len(mat) == len(mat[0]) and len(mat) >= 29
+    # Verify top-left 7x7 finder pattern outer ring is dark.
+    assert all(mat[0][c] for c in range(7)) and all(mat[6][c] for c in range(7))
 
     # Valid pairing link sets HttpOnly cookie and redirects to PWA UI.
     pair_res = client.get(f"/pair?token={token}", follow_redirects=False)

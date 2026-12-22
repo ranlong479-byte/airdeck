@@ -46,3 +46,30 @@ bash scripts/airdeck-up.sh
    - **手机端**：手机打开 Tailscale 客户端 → 在 Safari / Chrome 打开配对链接 → 点「分享 → 添加到主屏幕」，即可得到带 AirDeck 图标的全屏独立 App！
 
 > **提示**：如果想启用自动 HTTPS 证书，请确认 Tailscale 后台（[admin.tailscale.com/admin/dns](https://login.tailscale.com/admin/dns)）已开启 **MagicDNS** 与 **HTTPS Certificates**；若暂未开启，AirDeck 会自动回退到 Tailscale HTTP `:80`。
+
+---
+
+## 原生手机 App 构建与安装（iOS + Android）
+
+手机端推荐安装官方 **Tailscale App**（与 Mac 端内置的 `airdeck-tsnet` 节点登录同一 Tailscale 账号），iPhone 无需付费 \$99 苹果开发者账号即可真机签名安装。
+
+### 1. 原生 iOS App（SwiftUI，`mobile/ios/`）
+在 Mac 上安装 Xcode 与 XcodeGen（`brew install xcodegen`）：
+```bash
+cd mobile/ios
+xcodegen generate
+open AirDeck.xcodeproj
+```
+1. 在 Xcode 中选择 `AirDeck` Target → **Signing & Capabilities** → 勾选 *Automatically manage signing* 并选择你的个人免费 Apple ID（Team），若 Bundle ID 冲突把 `dev.airdeck.ios` 改为你自己的唯一前缀即可。
+2. 用数据线连上 iPhone，点击 **Run (⌘R)** 安装。
+3. 打开手机上的 **AirDeck** → 点 **扫描 Mac 配对二维码**，对准 Mac `http://127.0.0.1:8767/setup` 页面扫码即连。
+
+### 2. 原生 Android App（Kotlin / Jetpack Compose，`mobile/android/`）
+用 **Android Studio** 直接打开 `mobile/android/` 目录点击运行，或在已配置 `ANDROID_HOME`（Android SDK 35 + JDK 17）的终端中编译 APK：
+```bash
+cd mobile/android
+gradle assembleDebug
+# 输出 APK：app/build/outputs/apk/debug/app-debug.apk
+```
+安装 APK 后打开 **AirDeck** → 点 **扫描 Mac 配对二维码** 即可配对使用。
+

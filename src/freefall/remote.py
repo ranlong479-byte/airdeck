@@ -27,10 +27,11 @@ from typing import Any
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from . import qr
 from .mcp import Bridge
 from .tailscale_embed import EmbeddedTailscale, TailscaleState, detect_system_tailscale
 
@@ -135,7 +136,10 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     </div>
 
     <div class="box">
-      <div class="label"><span>手机配对链接（iPhone Safari 打开后可「添加到主屏幕」）</span></div>
+      <div class="label"><span>手机扫码配对（支持 iOS / Android AirDeck App 或 Safari 浏览器）</span></div>
+      <div style="display:flex;justify-content:center;padding:12px;background:#fff;border-radius:14px;margin:8px auto 12px;width:216px;height:216px;">
+        <img id="qrImg" src="/api/pair-qr.svg" alt="AirDeck Pairing QR" style="width:192px;height:192px;display:block;" />
+      </div>
       <code id="pairUrl">{lan_pair}</code>
       <div class="row">
         <button id="copyBtn">复制配对链接</button>
@@ -151,6 +155,16 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     const authRow = document.getElementById("authRow");
     const authLink = document.getElementById("authLink");
     const pairUrlEl = document.getElementById("pairUrl");
+    const qrImg = document.getElementById("qrImg");
+    let lastPairUrl = "";
+
+    function setPairUrl(u) {{
+      pairUrlEl.textContent = u;
+      if (u !== lastPairUrl) {{
+        lastPairUrl = u;
+        qrImg.src = `/api/pair-qr.svg?t=${{Date.now()}}`;
+      }}
+    }}
 
     async function refresh() {{
       try {{
@@ -161,14 +175,14 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
           tsBadge.textContent = st.https ? "Tailscale HTTPS 已就绪" : "Tailscale 已连接";
           tsDesc.textContent = `节点 ${{st.hostname}} · IP ${{st.ip || "-"}} · ${{st.dns_name || st.url}}`;
           authRow.style.display = "none";
-          pairUrlEl.textContent = `${{st.url}}/pair?token=${{token}}`;
+          setPairUrl(`${{st.url}}/pair?token=${{token}}`);
         }} else if (st.status === "needs_login" && st.auth_url) {{
           tsBadge.className = "badge warn";
           tsBadge.textContent = "等待登录 Tailscale";
           tsDesc.textContent = "首次启动内置 Tailscale 节点，点击下方按钮登录一次即可永久绑定。";
           authLink.href = st.auth_url;
           authRow.style.display = "flex";
-          pairUrlEl.textContent = lanPair;
+          setPairUrl(lanPair);
         }} else if (st.status === "starting") {{
           tsBadge.className = "badge";
           tsBadge.textContent = "启动中…";
@@ -179,13 +193,13 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
           tsBadge.textContent = "未启用 / 回退局域网";
           tsDesc.textContent = st.error || "请检查 airdeck-tsnet 二进制";
           authRow.style.display = "none";
-          pairUrlEl.textContent = lanPair;
+          setPairUrl(lanPair);
         }} else {{
           tsBadge.className = "badge";
           tsBadge.textContent = "局域网模式";
           tsDesc.textContent = "启动时加上 --tailscale 可自动启用内置 Tailscale 远程 HTTPS。";
           authRow.style.display = "none";
-          pairUrlEl.textContent = lanPair;
+          setPairUrl(lanPair);
         }}
       }} catch (_) {{}}
     }}
@@ -269,6 +283,14 @@ def build_remote_app(
         if not (_is_loopback_client(request) or _authorized_http(request, secret)):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(current_ts_state().to_dict())
+
+    async def api_pair_qr(request: Request):
+        if not _is_loopback_client(request):
+            return JSONResponse({"error": "pairing QR is loopback-only"}, status_code=403)
+        st = current_ts_state()
+        base = st.url if (st.status == "ready" and st.url) else f"http://{lan_ip}:{port}"
+        svg = qr.render_svg(f"{base}/pair?token={secret}")
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
     async def pair(request: Request):
         given = request.query_params.get("token", "")
@@ -403,6 +425,7 @@ def build_remote_app(
             Route("/pair", pair, methods=["GET"]),
             Route("/", index, methods=["GET"]),
             Route("/api/tailscale", api_tailscale, methods=["GET"]),
+            Route("/api/pair-qr.svg", api_pair_qr, methods=["GET"]),
             Route("/api/observe", api_observe, methods=["GET"]),
             Route("/api/tasks", api_tasks, methods=["GET"]),
             Route("/api/task", api_task, methods=["POST"]),
