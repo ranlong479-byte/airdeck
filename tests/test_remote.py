@@ -1,4 +1,4 @@
-"""Tests for the Sharkode-inspired mobile remote PWA server (`freefall remote`)."""
+"""Tests for AirDeck mobile remote PWA server and embedded Tailscale manager."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from freefall.remote import build_remote_app
+from freefall.tailscale_embed import EmbeddedTailscale
 
 
 class FakeBridge:
@@ -54,6 +55,18 @@ def test_remote_requires_auth_and_pairs_with_cookie():
     assert client.post("/api/task", json={"text": "hi"}).status_code == 401
     assert client.get("/pair?token=wrong").status_code == 401
 
+    # Manifest and PWA icons are served for Home Screen installation.
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.status_code == 200
+    assert manifest.json()["name"] == "AirDeck"
+    assert client.get("/icon-192.png").status_code == 200
+    assert client.get("/icon-512.png").status_code == 200
+
+    # Loopback Mac setup console works and exposes Tailscale status.
+    setup = client.get("/setup")
+    assert setup.status_code == 200
+    assert "AirDeck 手机配对控制台" in setup.text
+
     # Valid pairing link sets HttpOnly cookie and redirects to PWA UI.
     pair_res = client.get(f"/pair?token={token}", follow_redirects=False)
     assert pair_res.status_code == 303
@@ -61,11 +74,49 @@ def test_remote_requires_auth_and_pairs_with_cookie():
 
     ui = client.get("/")
     assert ui.status_code == 200
-    assert "Freefall Remote" in ui.text
+    assert "<title>AirDeck</title>" in ui.text
 
     obs = client.get("/api/observe")
     assert obs.status_code == 200
     assert obs.json()["seq"] == 1
+
+
+def test_embedded_tailscale_state_transitions_and_api():
+    ts = EmbeddedTailscale(target_url="http://127.0.0.1:8767", hostname="airdeck-mac")
+    assert ts.state.status == "off"
+
+    ts.apply_event({"event": "starting", "hostname": "airdeck-mac"})
+    assert ts.state.mode == "embedded_tsnet"
+    assert ts.state.status == "starting"
+
+    ts.apply_event({"event": "auth_url", "url": "https://login.tailscale.com/a/abc123"})
+    assert ts.state.status == "needs_login"
+    assert ts.state.auth_url == "https://login.tailscale.com/a/abc123"
+
+    ts.apply_event(
+        {
+            "event": "ready",
+            "ip": "100.64.10.20",
+            "dns_name": "airdeck-mac.tailnet.ts.net",
+            "https": True,
+            "url": "https://airdeck-mac.tailnet.ts.net",
+        }
+    )
+    assert ts.state.status == "ready"
+    assert ts.state.https is True
+    assert ts.state.url == "https://airdeck-mac.tailnet.ts.net"
+    assert ts.state.auth_url == ""
+
+    bridge = FakeBridge()
+    app, token = build_remote_app(bridge=bridge, token="test-secret-token-1234567890", tailscale=ts)
+    # TestClient without lifespan triggers no subprocess while still reading ts.state.
+    client = TestClient(app)
+    resp = client.get("/api/tailscale", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["status"] == "ready"
+    assert data["url"] == "https://airdeck-mac.tailnet.ts.net"
+    assert data["https"] is True
 
 
 def test_remote_task_act_mode_stop_and_ws():
@@ -77,14 +128,14 @@ def test_remote_task_act_mode_stop_and_ws():
     # Submit editable voice draft to Antigravity with explicit model.
     r = client.post(
         "/api/task",
-        json={"text": "打开浏览器搜索 Freefall", "provider": "antigravity:gemini-4-neon-medium", "mode": "background"},
+        json={"text": "打开浏览器搜索 AirDeck", "provider": "antigravity:gemini-4-neon-medium", "mode": "background"},
         headers=headers,
     )
     assert r.status_code == 200
     assert r.json()["id"] == 2
     assert bridge.calls[-1] == (
         "run_task",
-        {"text": "打开浏览器搜索 Freefall", "mode": "background", "provider": "antigravity:gemini-4-neon-medium"},
+        {"text": "打开浏览器搜索 AirDeck", "mode": "background", "provider": "antigravity:gemini-4-neon-medium"},
     )
 
     # Trackpad click + keyboard shortcut through Freefall safety gate.

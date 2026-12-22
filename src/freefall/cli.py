@@ -1579,11 +1579,15 @@ def build_parser() -> argparse.ArgumentParser:
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
-    rem = sub.add_parser("remote", help="start Sharkode-style mobile web/PWA remote control server")
+    rem = sub.add_parser("remote", help="start AirDeck mobile PWA remote server (with optional built-in Tailscale)")
     rem.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
-    rem.add_argument("--lan", action="store_true", help="bind to 0.0.0.0 for phone access over Wi-Fi / Tailscale")
+    rem.add_argument("--lan", action="store_true", help="bind to 0.0.0.0 for phone access over Wi-Fi")
     rem.add_argument("--port", type=int, default=8767, help="HTTP/WS port (default: 8767)")
     rem.add_argument("--token", default=None, help="pairing token (default: random 256-bit token)")
+    rem.add_argument("--tailscale", action="store_true", help="start built-in Tailscale (tsnet) HTTPS remote node")
+    rem.add_argument("--ts-hostname", default="airdeck-mac", help="embedded Tailscale hostname (default: airdeck-mac)")
+    rem.add_argument("--ts-auth-key", default=None, help="optional Tailscale auth key (or TS_AUTHKEY env)")
+    rem.add_argument("--no-tls", action="store_true", help="disable MagicDNS HTTPS and listen on Tailscale HTTP :80")
     rem.set_defaults(func=cmd_remote)
     from .update import add_parser as add_update_parser
 
@@ -1941,7 +1945,15 @@ def cmd_remote(args):
     from .remote import run_remote
 
     host = "0.0.0.0" if args.lan else args.host
-    run_remote(host=host, port=args.port, token=args.token)
+    run_remote(
+        host=host,
+        port=args.port,
+        token=args.token,
+        tailscale_enabled=bool(args.tailscale),
+        ts_hostname=args.ts_hostname,
+        ts_auth_key=args.ts_auth_key,
+        ts_tls=not bool(args.no_tls),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

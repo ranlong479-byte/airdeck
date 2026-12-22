@@ -101,6 +101,7 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
 
 [project.scripts]
 freefall = "freefall.cli:main"
+airdeck = "freefall.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -108,7 +109,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/freefall/update.py).
-freefall = ["tested_models.json", "update_keys.json", "model_picks.json", "remote_ui.html"]
+freefall = ["tested_models.json", "update_keys.json", "model_picks.json", "remote_ui.html", "assets/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
