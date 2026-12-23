@@ -38,7 +38,7 @@ extension OnboardingView {
         let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
                                       openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
                                       localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
-        return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
+        return r.isEmpty ? "数据仅留在本机" : "数据将发送至 \(Disclosure.list(r))"
     }
 
     func pick(_ name: String) {
@@ -52,19 +52,18 @@ extension OnboardingView {
 
     /// Under the Demo model. Not "nothing leaves this Mac": with a saved key,
     /// speech to text and the safety check still go to that company.
-    static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
+    static let demoLine = "演示模式仅在本机运行且不会实际操作，仅展示规划步骤。请选择真实模型以执行实际任务。"
 
-    static let firstLookHint = "A dry run with no model, no key and no permission: Freefall turns the words into a "
-        + "scroll and shows it. Nothing moves, nothing is captured and nothing leaves this Mac."
+    static let firstLookHint = "无需模型、密钥或系统权限的即时试运行：AirDeck 会演示如何规划滚动操作，不移动鼠标、不截屏、无数据外发。"
 
     /// What the first look did, in one line; nil before it ran.
     var firstLookLine: String? {
         switch state.firstLookState {
         case .idle: return nil
-        case .running: return state.brainNote ?? "Starting Freefall on this Mac"
+        case .running: return state.brainNote ?? "正在本机启动 AirDeck"
         case .done:
-            let time = state.firstLookMS.map { " in \($0) ms" } ?? ""
-            return "Done\(time): \u{201C}\(AppState.instantDemoText)\u{201D} became a scroll, with no model. Dry run, nothing moved."
+            let time = state.firstLookMS.map { "（\($0) ms）" } ?? ""
+            return "完成\(time)：无需模型即可将「\(AppState.instantDemoText)」解析为滚动操作（试运行，未移动鼠标）。"
         case .failed(let why): return why
         }
     }
@@ -73,13 +72,13 @@ extension OnboardingView {
     @ViewBuilder var firstLookSection: some View {
         if state.firstLookAvailable || state.firstLookState != .idle {
             HStack(spacing: 10) {
-                Button(state.firstLookState == .idle ? "See it work first: try \u{201C}\(AppState.instantDemoText)\u{201D}"
-                                                     : "Try \u{201C}\(AppState.instantDemoText)\u{201D} again") {
+                Button(state.firstLookState == .idle ? "先体验一下：试试「\(AppState.instantDemoText)」"
+                                                     : "再试一次「\(AppState.instantDemoText)」") {
                     state.runFirstLook()
                 }
                 .buttonStyle(OBTextButton(accent: true))
                 .disabled(state.firstLook || !state.firstLookAvailable)
-                .obControl("See it work first: try \(AppState.instantDemoText)", hint: Self.firstLookHint)
+                .obControl("先体验一下：试试 \(AppState.instantDemoText)", hint: Self.firstLookHint)
                 if let line = firstLookLine {
                     Text(line).font(.callout).foregroundStyle(OB.ink2).lineLimit(2)
                         .obLabel(line)
@@ -95,13 +94,13 @@ extension OnboardingView {
             manualSection
             if state.provider == "Demo" {
                 HStack(spacing: 10) {
-                    OBStatusTag(on: true, onText: "Demo model")
+                    OBStatusTag(on: true, onText: "演示模型")
                     Text(Self.demoLine).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
-                Button("Just looking? Use the Demo model") { pick("Demo") }
+                Button("先逛逛？使用演示模型") { pick("Demo") }
                     .buttonStyle(OBTextButton(accent: true))
-                    .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
+                    .obControl("先逛逛？使用演示模型", hint: "无需密钥和网络的脚本演示模型，适合快速预览")
             }
         }
         // Ask each agent CLI whether it is signed in, once, when this page shows.
@@ -113,24 +112,24 @@ extension OnboardingView {
     @ViewBuilder var signedInSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Signed in on this Mac").font(.system(.headline)).foregroundStyle(OB.ink)
-                    .obLabel("Signed in on this Mac").accessibilityAddTraits(.isHeader)
+                Text("本机已登录的智能体").font(.system(.headline)).foregroundStyle(OB.ink)
+                    .obLabel("本机已登录的智能体").accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Check again") { state.checkAgentAccounts() }
+                Button("重新检测") { state.checkAgentAccounts() }
                     .buttonStyle(OBTextButton(accent: true))
                     .disabled(checkingAccounts && !state.agentAccounts.isEmpty)
-                    .obControl("Check again", hint: "Asks the Codex, Claude and Antigravity command line tools again whether they are signed in")
+                    .obControl("重新检测", hint: "重新检测本机 Codex、Claude 与 Antigravity 命令行工具的登录状态")
             }
             if checkingAccounts {
                 HStack(spacing: 8) {
                     if isStatic { Image(systemName: "hourglass").foregroundStyle(OB.ink2) } else { ProgressView().controlSize(.small) }
-                    Text("Looking for agents signed in on this Mac").font(.callout).foregroundStyle(OB.ink2)
+                    Text("正在检测这台 Mac 上已登录的智能体…").font(.callout).foregroundStyle(OB.ink2)
                 }
-                .obLabel("Looking for agents signed in on this Mac")
+                .obLabel("正在检测这台 Mac 上已登录的智能体")
             } else if signedInCLIs.isEmpty {
-                Text("No signed-in agent found on this Mac. Set one up below.")
+                Text("未检测到本机已登录的智能体账号，可在下方手动配置。")
                     .font(.callout).foregroundStyle(OB.ink2)
-                    .obLabel("No signed-in agent found on this Mac. Set one up below.")
+                    .obLabel("未检测到本机已登录的智能体账号，可在下方手动配置。")
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(signedInCLIs.enumerated()), id: \.element) { i, cli in
@@ -143,12 +142,12 @@ extension OnboardingView {
             }
             if !checkingAccounts, [.signedOut, .apiKeyOnly].contains(state.agentAccounts[.codex]) || state.chatgptSigningIn != .idle {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Codex is on this Mac but not signed in with ChatGPT. Sign in to use your ChatGPT plan, with no API key.")
+                    Text("本机已安装 Codex 但尚未登录 ChatGPT。登录后可直接通过 ChatGPT 订阅使用，无需 API 密钥。")
                         .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                     ChatGPTSignInControls(state: state)
                 }
             }
-            Text("Freefall only asks each tool whether it is signed in. It never opens their sign-in files.")
+            Text("AirDeck 仅询问各官方 CLI 是否已登录，绝不会读取它们的登录凭据文件。")
                 .font(.caption).foregroundStyle(OB.ink2)
         }
     }
@@ -177,7 +176,7 @@ extension OnboardingView {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(cli.accountName).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                    Text("Signed in on this Mac").font(.callout).foregroundStyle(OB.ink2)
+                    Text("已在本机登录").font(.callout).foregroundStyle(OB.ink2)
                 }
                 Text(cli.cardLine).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 if case .provider(let name) = cli.route {
@@ -187,9 +186,9 @@ extension OnboardingView {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if selected {
-                Label("Selected", systemImage: "checkmark.circle.fill")
+                Label("已选择", systemImage: "checkmark.circle.fill")
                     .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.accentText).labelStyle(.titleAndIcon)
-                    .obLabel("\(cli.accountName): selected")
+                    .obLabel("\(cli.accountName)：已选择")
             } else {
                 Button(cli.buttonTitle) { use(cli) }
                     .buttonStyle(OBSecondaryButton())
@@ -213,15 +212,15 @@ extension OnboardingView {
     @ViewBuilder var manualSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button { withAnimation(pageAnimation) { manualOpen = !showManual } } label: {
-                Label("Configure manually", systemImage: showManual ? "chevron.down" : "chevron.right")
+                Label("手动配置 API 或本地模型", systemImage: showManual ? "chevron.down" : "chevron.right")
                     .labelStyle(.titleAndIcon)
             }
             .buttonStyle(OBTextButton())
-            .obControl("Configure manually", hint: "An API key, kept in the Keychain, or a model running on this Mac",
-                       value: showManual ? "Open" : "Closed")
+            .obControl("手动配置 API 或本地模型", hint: "配置保存在钥匙串中的 API 密钥，或选择本机运行的 Ollama 模型",
+                       value: showManual ? "已展开" : "已折叠")
             if showManual {
                 VStack(alignment: .leading, spacing: 10) {
-                    OBSegments(label: "Provider", options: Self.manualProviders,
+                    OBSegments(label: "服务商", options: Self.manualProviders,
                                selection: Binding(get: { state.provider }, set: { pick($0) }))
                     if Self.manualProviders.contains(where: { $0.value == state.provider }) {
                         if state.provider == "Local" {
@@ -235,7 +234,7 @@ extension OnboardingView {
                         Text(dataLine(state.provider)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
                     }
                     if !state.chatgptSignIn.usable, state.chatgptSignIn != .unchecked, state.chatgptSignIn != .missing {
-                        Label("ChatGPT plan: \(state.chatgptSignIn.summary)", systemImage: "info.circle")
+                        Label("ChatGPT 订阅：\(state.chatgptSignIn.summary)", systemImage: "info.circle")
                             .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -249,24 +248,24 @@ extension OnboardingView {
         if let account = chosen.keyAccount {
             HStack(spacing: 10) {
                 if hasKey && !keyDraft.replacing {
-                    OBStatusTag(on: true, onText: keyCheck == .done(.notVerified) ? "Key saved, not verified" : "Key saved in Keychain")
-                    Button("Replace") { keyDraft.beginReplacement(); keyCheck = .idle }.buttonStyle(OBTextButton(accent: true))
-                        .obControl("Replace key", hint: "Paste a new \(chosen.name) key")
+                    OBStatusTag(on: true, onText: keyCheck == .done(.notVerified) ? "已保存（未验证）" : "已保存在钥匙串")
+                    Button("更换") { keyDraft.beginReplacement(); keyCheck = .idle }.buttonStyle(OBTextButton(accent: true))
+                        .obControl("更换密钥", hint: "粘贴新的 \(chosen.name) 密钥")
                 } else {
                     Group {
                         if isStatic {
-                            OBFieldLook(text: "Paste your \(chosen.name) key", placeholder: true)
+                            OBFieldLook(text: "粘贴你的 \(chosen.name) 密钥", placeholder: true)
                         } else {
-                            SecureField("Paste your \(chosen.name) key", text: $keyDraft.value)
+                            SecureField("粘贴你的 \(chosen.name) 密钥", text: $keyDraft.value)
                                 .textFieldStyle(.roundedBorder).font(.body)
                                 .onSubmit(checkAndSaveKey)
                         }
                     }
-                    .obControl("\(chosen.name) API key", hint: "Checked with \(chosen.name), then saved to the login Keychain, never to a file. Return does this.")
-                    Button(keyCheck == .checking ? "Checking" : "Check and save", action: checkAndSaveKey)
+                    .obControl("\(chosen.name) API 密钥", hint: "向 \(chosen.name) 验证后保存到本机登录钥匙串，不写入文件。按 Return 键即可验证保存。")
+                    Button(keyCheck == .checking ? "验证中…" : "验证并保存", action: checkAndSaveKey)
                         .buttonStyle(OBSecondaryButton())
                         .disabled(!keyDraft.canSave || keyCheck == .checking)
-                        .obControl("Check and save key", hint: "Asks \(chosen.name) whether the key works (a free request, no screenshot), then saves it to the login Keychain")
+                        .obControl("验证并保存密钥", hint: "发送一次免费校验请求（不截屏），验证通过后存入登录钥匙串")
                 }
             }
             if case .done(let verdict) = keyCheck {
@@ -276,37 +275,37 @@ extension OnboardingView {
                         .fixedSize(horizontal: false, vertical: true)
                         .obLabel(verdict.message)
                     if (verdict == .unreachable || verdict == .refused) && keyDraft.canSave {
-                        Button("Save without checking") {
+                        Button("跳过验证直接保存") {
                             saveKey()
                             if hasKey { keyCheck = .done(.notVerified) }
                         }
                         .buttonStyle(OBTextButton(accent: true))
-                            .obControl("Save without checking", hint: "Saves the key to the login Keychain without asking \(chosen.name)")
+                            .obControl("跳过验证直接保存", hint: "不经 \(chosen.name) 校验，直接将密钥存入登录钥匙串")
                     }
                 }
             }
             if keyDraft.saveFailed {
-                Label("Could not save to Keychain. Try again.", systemImage: "exclamationmark.triangle.fill")
+                Label("无法保存到钥匙串，请重试。", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(OB.ink)
             }
-            Text("Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain.")
+            Text("可在 \(chosen.keyHint) 获取密钥；将以 \(account) 保存在你的系统登录钥匙串中。")
                 .font(.callout).foregroundStyle(OB.ink2)
         }
     }
 
     var modelRow: some View {
         HStack(spacing: 10) {
-            Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+            Text("模型").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
             Group {
                 if isStatic {
                     OBFieldLook(text: state.model, mono: true).frame(width: 220)
                 } else {
-                    TextField("Model", text: $state.model).font(.system(.body, design: .monospaced))
+                    TextField("模型", text: $state.model).font(.system(.body, design: .monospaced))
                         .textFieldStyle(.roundedBorder).frame(width: 220)
                         .onSubmit { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
                 }
             }
-            .obControl("Model name", hint: "The model id for \(chosen.name). The default is fine.")
+            .obControl("模型名称", hint: "\(chosen.name) 的模型 ID，使用默认值即可。")
         }
     }
 

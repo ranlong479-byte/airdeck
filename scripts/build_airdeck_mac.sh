@@ -30,7 +30,10 @@ cp -R "$SRC_APP" "$DST_APP"
 cp "$ROOT/tsnet-bridge/airdeck-tsnet" "$DST_APP/Contents/MacOS/airdeck-tsnet"
 chmod +x "$DST_APP/Contents/MacOS/airdeck-tsnet"
 
-ICON_PNG="$ROOT/src/freefall/assets/airdeck-icon-1024.png"
+ICON_PNG="$ROOT/src/freefall/assets/airdeck-icon-macos-1024.png"
+if [[ ! -f "$ICON_PNG" ]]; then
+  ICON_PNG="$ROOT/src/freefall/assets/airdeck-icon-1024.png"
+fi
 if [[ -f "$ICON_PNG" ]] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
   ICONSET="$(mktemp -d)/AirDeck.iconset"
   mkdir -p "$ICONSET"
