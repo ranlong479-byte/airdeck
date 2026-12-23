@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import os
 import secrets
 import socket
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -40,16 +42,45 @@ UI_PATH = Path(__file__).with_name("remote_ui.html")
 ASSETS_DIR = Path(__file__).with_name("assets")
 
 
-def _detect_lan_ip() -> str:
-    """Best-effort local LAN/Tailscale IP for printing the phone pairing URL."""
+def _is_real_lan_ip(ip: str) -> bool:
+    """True for private RFC1918 LAN IPs (skipping loopback, Tailscale/CGNAT 100.64/10, Fake-IP 198.18/15)."""
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("100.100.100.100", 80))
-            ip = s.getsockname()[0]
-            if ip and not ip.startswith("127."):
-                return ip
-    except OSError:
-        pass
+        addr = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    if addr.is_loopback or addr.is_link_local or addr.is_multicast:
+        return False
+    if addr in ipaddress.IPv4Network("100.64.0.0/10"):
+        return False
+    if addr in ipaddress.IPv4Network("198.18.0.0/15"):
+        return False
+    return addr.is_private
+
+
+def _detect_lan_ip() -> str:
+    """Best-effort real Wi-Fi/Ethernet LAN IP (avoids virtual TUN/Tailscale 100.x adapters)."""
+    # On macOS, ask ipconfig for active Wi-Fi/Ethernet interfaces first so VPN/TUN routes don't mask en0.
+    for iface in ("en0", "en1", "en2"):
+        try:
+            out = subprocess.check_output(
+                ["ipconfig", "getifaddr", iface],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=1.0,
+            ).strip()
+            if out and _is_real_lan_ip(out):
+                return out
+        except Exception:
+            pass
+    for probe in ("192.168.1.1", "10.0.0.1", "8.8.8.8"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((probe, 80))
+                ip = s.getsockname()[0]
+                if ip and _is_real_lan_ip(ip):
+                    return ip
+        except OSError:
+            pass
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
@@ -107,7 +138,7 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     h1 {{ margin:0; font-size:22px; }}
     .sub {{ color:#94a3b8; font-size:13px; margin-top:3px; }}
     .box {{ background:#0f1420; border:1px solid rgba(255,255,255,0.08); border-radius:14px; padding:14px; margin-top:14px; }}
-    .label {{ font-size:12px; color:#94a3b8; margin-bottom:6px; display:flex; justify-content:space-between; }}
+    .label {{ font-size:12px; color:#94a3b8; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }}
     .badge {{ padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:rgba(56,189,248,0.2); color:#7dd3fc; }}
     .badge.ok {{ background:rgba(34,197,94,0.2); color:#86efac; }}
     .badge.warn {{ background:rgba(245,158,11,0.2); color:#fde68a; }}
@@ -115,6 +146,7 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     .row {{ display:flex; gap:10px; margin-top:10px; }}
     a.btn, button {{ flex:1; text-align:center; text-decoration:none; border:none; border-radius:10px; padding:10px 14px; font-weight:600; font-size:13px; cursor:pointer; background:linear-gradient(135deg,#38bdf8,#6366f1); color:#fff; }}
     button.sec {{ background:rgba(255,255,255,0.08); color:#e2e8f0; }}
+    button.sec.active {{ background:rgba(56,189,248,0.25); color:#e0f2fe; outline:1px solid rgba(56,189,248,0.6); }}
   </style>
 </head>
 <body>
@@ -123,7 +155,7 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
       <img src="/icon-192.png" alt="AirDeck" />
       <div>
         <h1>AirDeck 手机配对控制台</h1>
-        <div class="sub">内置 Tailscale 安全穿透 · Antigravity (Ultra) · 语音草稿与触摸板</div>
+        <div class="sub">同 Wi-Fi 超低延迟直连 · 内置 Tailscale 远程穿透 · Antigravity (Ultra)</div>
       </div>
     </div>
 
@@ -136,9 +168,16 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     </div>
 
     <div class="box">
-      <div class="label"><span>手机扫码配对（支持 iOS / Android AirDeck App 或 Safari 浏览器）</span></div>
+      <div class="label">
+        <span>手机扫码配对</span>
+        <span style="font-size:11px;color:#7dd3fc;">在家选 Wi-Fi 更快，出门选 Tailscale</span>
+      </div>
+      <div class="row" style="margin-top:0;margin-bottom:10px;">
+        <button id="modeLanBtn" class="sec active">🏠 同 Wi-Fi 直连（超低延迟）</button>
+        <button id="modeTsBtn" class="sec">🌐 Tailscale 远程</button>
+      </div>
       <div style="display:flex;justify-content:center;padding:12px;background:#fff;border-radius:14px;margin:8px auto 12px;width:216px;height:216px;">
-        <img id="qrImg" src="/api/pair-qr.svg" alt="AirDeck Pairing QR" style="width:192px;height:192px;display:block;" />
+        <img id="qrImg" src="/api/pair-qr.svg?mode=lan" alt="AirDeck Pairing QR" style="width:192px;height:192px;display:block;" />
       </div>
       <code id="pairUrl">{lan_pair}</code>
       <div class="row">
@@ -156,15 +195,26 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
     const authLink = document.getElementById("authLink");
     const pairUrlEl = document.getElementById("pairUrl");
     const qrImg = document.getElementById("qrImg");
-    let lastPairUrl = "";
+    const modeLanBtn = document.getElementById("modeLanBtn");
+    const modeTsBtn = document.getElementById("modeTsBtn");
+    let qrMode = "lan";
+    let tsPair = "";
+    let lastShown = "";
 
-    function setPairUrl(u) {{
+    function renderQR() {{
+      const useTs = qrMode === "ts" && !!tsPair;
+      const u = useTs ? tsPair : lanPair;
+      modeLanBtn.classList.toggle("active", !useTs);
+      modeTsBtn.classList.toggle("active", useTs);
       pairUrlEl.textContent = u;
-      if (u !== lastPairUrl) {{
-        lastPairUrl = u;
-        qrImg.src = `/api/pair-qr.svg?t=${{Date.now()}}`;
+      if (u !== lastShown) {{
+        lastShown = u;
+        qrImg.src = `/api/pair-qr.svg?mode=${{useTs ? "ts" : "lan"}}&t=${{Date.now()}}`;
       }}
     }}
+
+    modeLanBtn.onclick = () => {{ qrMode = "lan"; renderQR(); }};
+    modeTsBtn.onclick = () => {{ qrMode = "ts"; renderQR(); }};
 
     async function refresh() {{
       try {{
@@ -175,14 +225,14 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
           tsBadge.textContent = st.https ? "Tailscale HTTPS 已就绪" : "Tailscale 已连接";
           tsDesc.textContent = `节点 ${{st.hostname}} · IP ${{st.ip || "-"}} · ${{st.dns_name || st.url}}`;
           authRow.style.display = "none";
-          setPairUrl(`${{st.url}}/pair?token=${{token}}`);
+          tsPair = `${{st.url}}/pair?token=${{token}}`;
         }} else if (st.status === "needs_login" && st.auth_url) {{
           tsBadge.className = "badge warn";
           tsBadge.textContent = "等待登录 Tailscale";
           tsDesc.textContent = "首次启动内置 Tailscale 节点，点击下方按钮登录一次即可永久绑定。";
           authLink.href = st.auth_url;
           authRow.style.display = "flex";
-          setPairUrl(lanPair);
+          tsPair = "";
         }} else if (st.status === "starting") {{
           tsBadge.className = "badge";
           tsBadge.textContent = "启动中…";
@@ -193,14 +243,15 @@ def _setup_dashboard_html(port: int, lan_ip: str, token: str) -> str:
           tsBadge.textContent = "未启用 / 回退局域网";
           tsDesc.textContent = st.error || "请检查 airdeck-tsnet 二进制";
           authRow.style.display = "none";
-          setPairUrl(lanPair);
+          tsPair = "";
         }} else {{
           tsBadge.className = "badge";
           tsBadge.textContent = "局域网模式";
           tsDesc.textContent = "启动时加上 --tailscale 可自动启用内置 Tailscale 远程 HTTPS。";
           authRow.style.display = "none";
-          setPairUrl(lanPair);
+          tsPair = "";
         }}
+        renderQR();
       }} catch (_) {{}}
     }}
     document.getElementById("copyBtn").onclick = async () => {{
@@ -222,16 +273,23 @@ def build_remote_app(
     *,
     bridge: Bridge | None = None,
     token: str | None = None,
-    poll_interval_s: float = 0.5,
+    poll_interval_s: float | None = None,
     tailscale: EmbeddedTailscale | None = None,
     port: int = 8767,
 ) -> tuple[Starlette, str]:
     """Build the AirDeck Starlette mobile PWA app and return `(app, token)`."""
     bridge = bridge or Bridge()
     secret = (token or os.environ.get("FREEFALL_REMOTE_TOKEN") or "").strip() or secrets.token_urlsafe(32)
+    if poll_interval_s is None:
+        raw_ms = os.environ.get("AIRDECK_POLL_MS", "").strip()
+        try:
+            poll_interval_s = max(0.05, min(2.0, float(raw_ms) / 1000.0)) if raw_ms else 0.15
+        except ValueError:
+            poll_interval_s = 0.15
     html_text = UI_PATH.read_text(encoding="utf-8")
     lan_ip = _detect_lan_ip()
     fallback_ts = detect_system_tailscale(port=port) if tailscale is None else None
+    wake_event = asyncio.Event()
 
     @asynccontextmanager
     async def lifespan(_app: Starlette):
@@ -287,8 +345,14 @@ def build_remote_app(
     async def api_pair_qr(request: Request):
         if not _is_loopback_client(request):
             return JSONResponse({"error": "pairing QR is loopback-only"}, status_code=403)
+        mode = (request.query_params.get("mode") or "").strip().lower()
         st = current_ts_state()
-        base = st.url if (st.status == "ready" and st.url) else f"http://{lan_ip}:{port}"
+        if mode == "lan":
+            base = f"http://{lan_ip}:{port}"
+        elif mode == "ts" and st.status == "ready" and st.url:
+            base = st.url
+        else:
+            base = st.url if (st.status == "ready" and st.url) else f"http://{lan_ip}:{port}"
         svg = qr.render_svg(f"{base}/pair?token={secret}")
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
 
@@ -349,6 +413,7 @@ def build_remote_app(
             if body.get("provider"):
                 kwargs["provider"] = str(body["provider"])
             res = await bridge.call("run_task", **kwargs)
+            wake_event.set()
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -362,6 +427,7 @@ def build_remote_app(
             if not isinstance(lines, list) or not lines or not all(isinstance(x, str) for x in lines):
                 return JSONResponse({"error": "lines must be a non-empty list of strings"}, status_code=400)
             res = await bridge.call("act", lines=lines)
+            wake_event.set()
             return JSONResponse({"results": res})
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -373,6 +439,7 @@ def build_remote_app(
             body = await request.json()
             mode = str(body.get("mode") or "")
             res = await bridge.call("set_mode", mode=mode)
+            wake_event.set()
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -382,6 +449,7 @@ def build_remote_app(
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
             res = await bridge.call("stop")
+            wake_event.set()
             return JSONResponse(res)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -411,7 +479,11 @@ def build_remote_app(
                         last_state = state_sig
                 except Exception as exc:
                     await ws.send_json({"type": "error", "message": str(exc)})
-                await asyncio.sleep(poll_interval_s)
+                wake_event.clear()
+                try:
+                    await asyncio.wait_for(wake_event.wait(), timeout=poll_interval_s)
+                except asyncio.TimeoutError:
+                    pass
         except (WebSocketDisconnect, asyncio.CancelledError):
             pass
 

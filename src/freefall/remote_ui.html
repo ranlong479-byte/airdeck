@@ -158,10 +158,10 @@
     <span id="connDot" class="dot"></span>
     <span id="statusLabel" class="status-text">连接 Mac 中…</span>
     <select id="modeSelect" title="操作模式">
-      <option value="background">Background</option>
-      <option value="dry-run">Dry-run</option>
-      <option value="drive">Drive</option>
-      <option value="guide">Guide</option>
+      <option value="background">后台 (Background)</option>
+      <option value="drive">接管 (Drive · 可开应用)</option>
+      <option value="dry-run">试运行 (Dry-run)</option>
+      <option value="guide">引导 (Guide)</option>
     </select>
     <select id="modelSelect" title="Antigravity 模型">
       <option value="">跟随 Mac 设置</option>
@@ -175,10 +175,11 @@
   </header>
 
   <main id="screenWrap" class="screen-wrap">
-    <div id="screenEmpty" class="screen-empty">等待 Mac 画面帧…<br/>请确认 Mac 上已打开 Freefall.app 并授予录屏权限</div>
+    <div id="screenEmpty" class="screen-empty">等待 Mac 画面帧…<br/>请确认 Mac 上已打开 AirDeck.app 并授予录屏与辅助功能权限</div>
     <img id="screenImg" class="hidden" alt="Mac Screen" />
     <div class="screen-overlay">
-      <button id="tapClickBtn" class="pill active">点屏点击: 开</button>
+      <button id="appsBtn" class="pill">打开应用</button>
+      <button id="tapClickBtn" class="pill active">点屏: 单击</button>
       <button id="zoomBtn" class="pill">放大</button>
       <button id="refreshBtn" class="pill">刷新</button>
     </div>
@@ -189,6 +190,28 @@
     <button class="tab-btn" data-tab="trackpad">虚拟触摸板</button>
     <button class="tab-btn" data-tab="keyboard">键盘与快捷键</button>
   </nav>
+
+  <!-- Quick Mac App Launcher Sheet -->
+  <section id="panel-apps" class="panel hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <span style="font-size:12px;font-weight:600;">打开 Mac 应用（切到顶部「接管 Drive」可切至前台）</span>
+      <button id="closeAppsBtn" style="padding:4px 10px;font-size:12px;">关闭</button>
+    </div>
+    <div class="draft-row" style="margin-bottom:8px;">
+      <textarea id="openAppBox" rows="1" placeholder="输入应用名，如 Safari、WeChat、Finder、Notes…"></textarea>
+      <button id="openAppSendBtn" class="btn-send" style="padding:10px 14px;">打开</button>
+    </div>
+    <div class="tp-actions">
+      <button class="kb-key" data-open-app="Safari">Safari</button>
+      <button class="kb-key" data-open-app="Finder">访达</button>
+      <button class="kb-key" data-open-app="Terminal">终端</button>
+      <button class="kb-key" data-open-app="WeChat">微信</button>
+      <button class="kb-key" data-open-app="Google Chrome">Chrome</button>
+      <button class="kb-key" data-open-app="Notes">备忘录</button>
+      <button class="kb-key" data-open-app="System Settings">系统设置</button>
+      <button class="kb-key" data-act="press cmd+space">聚焦搜索</button>
+    </div>
+  </section>
 
   <!-- Sharkode-style Voice Draft + AI Panel -->
   <section id="panel-ai" class="panel">
@@ -210,10 +233,10 @@
   <section id="panel-trackpad" class="panel hidden">
     <div id="trackpad" class="trackpad">单指拖动移动 / 轻点左键 / 双指上下滑动滚轮</div>
     <div class="tp-actions">
-      <button class="kb-key" data-act='scroll up 4'>上滚</button>
-      <button class="kb-key" data-act='scroll down 4'>下滚</button>
-      <button class="kb-key" data-act='press return'>回车</button>
-      <button class="kb-key" data-act='press escape'>Esc</button>
+      <button class="kb-key" data-scroll-dy="4">上滚</button>
+      <button class="kb-key" data-scroll-dy="-4">下滚</button>
+      <button class="kb-key" data-double-cur="1">双击</button>
+      <button class="kb-key" data-right-cur="1">右键</button>
     </div>
   </section>
 
@@ -254,6 +277,8 @@
   const screenImg = $("screenImg");
   const screenEmpty = $("screenEmpty");
   const screenWrap = $("screenWrap");
+  const appsBtn = $("appsBtn");
+  const panelApps = $("panel-apps");
   const tapClickBtn = $("tapClickBtn");
   const zoomBtn = $("zoomBtn");
   const taskFeed = $("taskFeed");
@@ -262,7 +287,13 @@
   const langSelect = $("langSelect");
   const toastEl = $("toast");
 
-  let tapClickEnabled = true;
+  const TAP_MODES = [
+    { id: "click", label: "点屏: 单击", active: true },
+    { id: "double", label: "点屏: 双击", active: true },
+    { id: "right", label: "点屏: 右键", active: true },
+    { id: "off", label: "点屏: 关", active: false },
+  ];
+  let tapModeIdx = 0;
   let lastPointer = { x: 640, y: 400 };
   let frameSize = { w: 1280, h: 800 };
   let toastTimer = null;
@@ -271,7 +302,7 @@
     toastEl.textContent = msg;
     toastEl.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
   }
 
   async function api(path, body) {
@@ -282,6 +313,22 @@
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
+  }
+
+  async function runAct(lines, okHint) {
+    const res = await api("/api/act", { lines });
+    const first = Array.isArray(res.results) && res.results.length ? String(res.results[0]) : "";
+    if (first && /background|refused|failed|error|no_target_app|off_target|not_allowed/i.test(first)) {
+      if (modeSelect.value === "background") {
+        toast("当前为「后台」模式，请切到顶部「接管 (Drive)」并在 Mac 设置→安全 开启接管");
+      } else {
+        toast(first);
+      }
+    } else if (okHint) {
+      toast(okHint);
+    }
+    setTimeout(() => { api("/api/observe").then(applyObservation).catch(() => {}); }, 120);
+    return res;
   }
 
   function renderTasks(tasks) {
@@ -345,6 +392,8 @@
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      panelApps.classList.add("hidden");
+      appsBtn.classList.remove("active");
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const target = btn.dataset.tab;
@@ -354,11 +403,38 @@
     });
   });
 
+  appsBtn.addEventListener("click", () => {
+    const opening = panelApps.classList.toggle("hidden") === false;
+    appsBtn.classList.toggle("active", opening);
+  });
+  $("closeAppsBtn").addEventListener("click", () => {
+    panelApps.classList.add("hidden");
+    appsBtn.classList.remove("active");
+  });
+
+  async function openMacApp(name) {
+    const clean = (name || "").trim().replace(/"/g, '\\"');
+    if (!clean) return;
+    try {
+      await runAct([`open "${clean}"`], `正在打开 ${name}`);
+      panelApps.classList.add("hidden");
+      appsBtn.classList.remove("active");
+    } catch (e) { toast(e.message); }
+  }
+
+  $("openAppSendBtn").addEventListener("click", () => {
+    openMacApp($("openAppBox").value);
+    $("openAppBox").value = "";
+  });
+  document.querySelectorAll("[data-open-app]").forEach((btn) => {
+    btn.addEventListener("click", () => openMacApp(btn.dataset.openApp));
+  });
+
   // Topbar actions
   modeSelect.addEventListener("change", async () => {
     try {
       await api("/api/mode", { mode: modeSelect.value });
-      toast(`已切换到 ${modeSelect.value}`);
+      toast(modeSelect.value === "drive" ? "已切到接管 (Drive) 模式，可直接打开和操作应用" : `已切换到 ${modeSelect.value}`);
     } catch (e) { toast(e.message); }
   });
 
@@ -376,9 +452,10 @@
   });
 
   tapClickBtn.addEventListener("click", () => {
-    tapClickEnabled = !tapClickEnabled;
-    tapClickBtn.classList.toggle("active", tapClickEnabled);
-    tapClickBtn.textContent = `点屏点击: ${tapClickEnabled ? "开" : "关"}`;
+    tapModeIdx = (tapModeIdx + 1) % TAP_MODES.length;
+    const m = TAP_MODES[tapModeIdx];
+    tapClickBtn.classList.toggle("active", m.active);
+    tapClickBtn.textContent = m.label;
   });
 
   zoomBtn.addEventListener("click", () => {
@@ -387,9 +464,10 @@
     zoomBtn.textContent = on ? "还原" : "放大";
   });
 
-  // Tap screen to click at mapped JPEG pixel coordinates
+  // Tap screen to click / double / right-click at mapped JPEG pixel coordinates
   screenImg.addEventListener("click", async (ev) => {
-    if (!tapClickEnabled || !screenImg.naturalWidth) return;
+    const m = TAP_MODES[tapModeIdx];
+    if (m.id === "off" || !screenImg.naturalWidth) return;
     const rect = screenImg.getBoundingClientRect();
     const x = Math.round(((ev.clientX - rect.left) / rect.width) * screenImg.naturalWidth);
     const y = Math.round(((ev.clientY - rect.top) / rect.height) * screenImg.naturalHeight);
@@ -400,9 +478,10 @@
     dot.style.top = `${ev.clientY - screenWrap.getBoundingClientRect().top + screenWrap.scrollTop}px`;
     screenWrap.appendChild(dot);
     setTimeout(() => dot.remove(), 600);
+    const line = m.id === "double" ? `double ${x} ${y}` : (m.id === "right" ? `click ${x} ${y} right` : `click ${x} ${y}`);
+    const label = m.id === "double" ? "双击" : (m.id === "right" ? "右键" : "点击");
     try {
-      await api("/api/act", { lines: [`click ${x} ${y}`] });
-      toast(`点击 (${x}, ${y})`);
+      await runAct([line], `${label} (${x}, ${y})`);
     } catch (e) { toast(e.message); }
   });
 
@@ -472,9 +551,9 @@
     if (e.touches.length === 2 && tpTwoY !== null) {
       const y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       const dy = y - tpTwoY;
-      if (Math.abs(dy) > 28) {
-        const dir = dy > 0 ? "down" : "up";
-        api("/api/act", { lines: [`scroll ${dir} 3`] }).catch(() => {});
+      if (Math.abs(dy) > 24) {
+        const delta = dy > 0 ? 3 : -3;
+        runAct([`scroll ${lastPointer.x} ${lastPointer.y} 0 ${delta}`]).catch(() => {});
         tpTwoY = y;
       }
       return;
@@ -495,16 +574,38 @@
     if (tpTwoY !== null && e.touches.length < 2) { tpTwoY = null; return; }
     if (!tpMoved) {
       try {
-        await api("/api/act", { lines: [`click ${lastPointer.x} ${lastPointer.y}`] });
-        toast(`点击 (${lastPointer.x}, ${lastPointer.y})`);
+        await runAct([`click ${lastPointer.x} ${lastPointer.y}`], `点击 (${lastPointer.x}, ${lastPointer.y})`);
       } catch (err) { toast(err.message); }
     } else {
       try {
-        await api("/api/act", { lines: [`move ${lastPointer.x} ${lastPointer.y}`] });
+        await runAct([`move ${lastPointer.x} ${lastPointer.y}`]);
       } catch (_) {}
     }
     tpStart = null;
   }, { passive: false });
+
+  document.querySelectorAll("[data-scroll-dy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const dy = Number(btn.dataset.scrollDy);
+        await runAct([`scroll ${lastPointer.x} ${lastPointer.y} 0 ${dy}`], dy > 0 ? "向上滚动" : "向下滚动");
+      } catch (e) { toast(e.message); }
+    });
+  });
+
+  document.querySelectorAll("[data-double-cur]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try { await runAct([`double ${lastPointer.x} ${lastPointer.y}`], "双击"); }
+      catch (e) { toast(e.message); }
+    });
+  });
+
+  document.querySelectorAll("[data-right-cur]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try { await runAct([`click ${lastPointer.x} ${lastPointer.y} right`], "右键点击"); }
+      catch (e) { toast(e.message); }
+    });
+  });
 
   // Virtual Keyboard & Shortcut Keys
   $("typeSendBtn").addEventListener("click", async () => {
@@ -512,17 +613,15 @@
     if (!val) return;
     const escaped = val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     try {
-      await api("/api/act", { lines: [`type "${escaped}"`] });
+      await runAct([`type "${escaped}"`], "已输入文字");
       $("typeBox").value = "";
-      toast("已输入文字");
     } catch (e) { toast(e.message); }
   });
 
   document.querySelectorAll("[data-act]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       try {
-        await api("/api/act", { lines: [btn.dataset.act] });
-        toast(`已执行: ${btn.dataset.act}`);
+        await runAct([btn.dataset.act], `已执行: ${btn.textContent.trim()}`);
       } catch (e) { toast(e.message); }
     });
   });
